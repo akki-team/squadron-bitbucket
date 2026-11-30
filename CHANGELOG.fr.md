@@ -2,7 +2,7 @@
 
 ## 0.3.1 · 2026-11-30
 
-- Fusionner reste possible sur toute pull request ouverte qui n’est pas un brouillon : Bitbucket seul décide si les approbations, les builds ou les règles de branche la bloquent
+- Fusionner reste possible sur toute pull request ouverte qui n’est pas un brouillon : Bitbucket seul décide si les approbations, les builds ou les règles de branche la bloquent
 - Quand Bitbucket refuse une fusion, sa propre raison s’affiche, y compris les merge checks en échec
 
 ## 0.3.0 · 2026-11-20
