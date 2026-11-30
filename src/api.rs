@@ -159,7 +159,21 @@ pub fn failure(status: u16, body: &Value, raw: &str) -> String {
         .find_map(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| raw.chars().take(200).collect());
-    format!("Bitbucket answered {status}: {reason}")
+    let details: Vec<&str> = body["error"]["fields"]
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.values())
+        .flat_map(|v| v.as_array().map_or_else(|| vec![v], |a| a.iter().collect()))
+        .filter_map(Value::as_str)
+        .collect();
+    if details.is_empty() {
+        format!("Bitbucket answered {status}: {reason}")
+    } else {
+        format!(
+            "Bitbucket answered {status}: {reason}: {}",
+            details.join("; ")
+        )
+    }
 }
 
 pub fn answer(response: Response) -> Result<Value, String> {
@@ -224,6 +238,11 @@ mod tests {
         assert_eq!(
             failure(403, &body, ""),
             "Bitbucket answered 403: Your credentials lack one or more required privilege scopes."
+        );
+        let checks = json!({ "type": "error", "error": { "message": "1 failed merge check", "fields": { "merge_checks": ["You need at least 1 approval from default reviewers"] } } });
+        assert_eq!(
+            failure(400, &checks, ""),
+            "Bitbucket answered 400: 1 failed merge check: You need at least 1 approval from default reviewers"
         );
         assert_eq!(
             failure(502, &Value::Null, "Bad gateway"),
