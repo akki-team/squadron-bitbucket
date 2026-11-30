@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 · 2026-11-30
+
+- Merge stays available on any open pull request that is not a draft: Bitbucket alone decides whether approvals, builds or branch rules block it
+- When Bitbucket refuses a merge, its own reason shows, including the merge checks that failed
+
 ## 0.3.0 · 2026-11-20
 
 - Open a pull request on Bitbucket from an agent's pushed branch, with its title, description and draft state

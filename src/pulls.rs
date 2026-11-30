@@ -109,11 +109,7 @@ pub fn pull_of(found: &Value, statuses: &Value, me: &str) -> Pull {
         approvals,
         changes_requested,
         comments: found["comment_count"].as_u64().unwrap_or_default() as u32,
-        mergeable: found["state"] == "OPEN"
-            && !draft
-            && !changes_requested
-            && approvals > 0
-            && checks.as_deref().is_none_or(|c| c == "passing"),
+        mergeable: found["state"] == "OPEN" && !draft,
         checks,
         branch: text(&found["source"]["branch"]["name"]),
         base: text(&found["destination"]["branch"]["name"]),
@@ -202,7 +198,7 @@ mod tests {
                     },
                 ],
                 conflicts: false,
-                mergeable: false,
+                mergeable: true,
                 merge_methods: vec!["merge".into(), "squash".into()],
                 delete_branch: Some(true),
                 delete_branch_settable: true,
@@ -229,18 +225,22 @@ mod tests {
             Some("approved")
         );
         assert_eq!(pull_of(&found, &Value::Null, "").reviewed, None);
-        let mut approved = found.clone();
-        approved["participants"][1]["state"] = Value::Null;
-        assert!(pull_of(&approved, &Value::Null, "").mergeable);
-        assert!(!pull_of(&approved, &statuses, "").mergeable);
+        assert!(pull_of(&found, &statuses, "").mergeable);
         let failed = json!({ "values": [{ "state": "SUCCESSFUL" }, { "state": "FAILED" }] });
+        let unreviewed = pull_of(&json!({ "state": "OPEN", "participants": [] }), &failed, "");
         assert_eq!(
-            pull_of(&approved, &failed, "").checks.as_deref(),
-            Some("failing")
+            (
+                unreviewed.checks.as_deref(),
+                unreviewed.approvals,
+                unreviewed.mergeable
+            ),
+            (Some("failing"), 0, true)
         );
+        let mut drafted = found.clone();
+        drafted["draft"] = json!(true);
+        assert!(!pull_of(&drafted, &Value::Null, "").mergeable);
         let passed = json!({ "values": [{ "state": "SUCCESSFUL" }] });
-        assert!(pull_of(&approved, &passed, "").mergeable);
-        let mut merged = approved.clone();
+        let mut merged = found.clone();
         merged["state"] = json!("MERGED");
         let merged = pull_of(&merged, &passed, "");
         assert_eq!((merged.state.as_str(), merged.mergeable), ("merged", false));
