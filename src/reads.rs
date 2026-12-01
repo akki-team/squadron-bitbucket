@@ -41,12 +41,56 @@ impl Repo {
 
 const STATUSES: [(&str, &str); 2] = [("fields", "values.state"), ("pagelen", "50")];
 
-fn statuses(repo: &Repo, number: &Value) -> Value {
-    repo.get(
-        &repo.path(&format!("/pullrequests/{number}/statuses")),
-        &STATUSES,
-    )
-    .unwrap_or_default()
+fn key(repo: &Repo, kind: &str, number: impl std::fmt::Display) -> String {
+    format!("{kind}:{}:{number}", repo.slug().to_lowercase())
+}
+
+fn cached(key: &str, head: &str) -> Option<String> {
+    host::state_get(key)?
+        .strip_prefix(&format!("{head} "))
+        .map(str::to_string)
+}
+
+pub fn settled(statuses: &Value) -> bool {
+    statuses["values"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty() && v.iter().all(|s| s["state"] == "SUCCESSFUL"))
+}
+
+fn statuses(repo: &Repo, found: &Value) -> Value {
+    let head = text(&found["source"]["commit"]["hash"]);
+    let key = key(repo, "statuses", &found["id"]);
+    if let Some(known) = cached(&key, &head).and_then(|s| serde_json::from_str(&s).ok()) {
+        return known;
+    }
+    let number = &found["id"];
+    let got = repo
+        .get(
+            &repo.path(&format!("/pullrequests/{number}/statuses")),
+            &STATUSES,
+        )
+        .unwrap_or_default();
+    if !head.is_empty() && settled(&got) {
+        host::state_set(&key, Some(&format!("{head} {got}")));
+    }
+    got
+}
+
+fn head_at(repo: &Repo, number: u64, head: &str) -> Option<String> {
+    let key = key(repo, "head", number);
+    if let Some(known) = cached(&key, head) {
+        return Some(known);
+    }
+    let date = repo
+        .get(
+            &repo.path(&format!("/commit/{head}")),
+            &[("fields", "date")],
+        )
+        .ok()?["date"]
+        .as_str()?
+        .to_string();
+    host::state_set(&key, Some(&format!("{head} {date}")));
+    Some(date)
 }
 
 pub fn uuid(repo: &Repo) -> Result<String, String> {
@@ -93,11 +137,7 @@ pub fn pull(repo: &Repo, branch: &str) -> Result<Option<Pull>, String> {
         return Ok(None);
     };
     let me = uuid(repo).unwrap_or_default();
-    Ok(Some(pulls::pull_of(
-        found,
-        &statuses(repo, &found["id"]),
-        &me,
-    )))
+    Ok(Some(pulls::pull_of(found, &statuses(repo, found), &me)))
 }
 
 pub fn diffstat(stat: Option<&Value>) -> (Option<u64>, Option<u64>, Option<u64>) {
@@ -114,21 +154,24 @@ pub fn by_number(repo: &Repo, number: u64) -> Result<Pull, String> {
     let path = repo.path(&format!("/pullrequests/{number}"));
     let found = repo.get(&path, &[("fields", &FIELDS.replace("values.", ""))])?;
     let me = uuid(repo).unwrap_or_default();
-    Ok(pulls::pull_of(&found, &statuses(repo, &found["id"]), &me))
+    Ok(pulls::pull_of(&found, &statuses(repo, &found), &me))
 }
 
-pub fn numbered(repo: &Repo, number: u64) -> Result<Numbered, String> {
+pub fn numbered(repo: &Repo, number: u64, stats: bool) -> Result<Numbered, String> {
     let path = repo.path(&format!("/pullrequests/{number}"));
     let pull = by_number(repo, number)?;
-    let stat = repo
-        .get(
-            &format!("{path}/diffstat"),
-            &[
-                ("fields", "values.lines_added,values.lines_removed"),
-                ("pagelen", "500"),
-            ],
-        )
-        .ok();
+    let stat = stats
+        .then(|| {
+            repo.get(
+                &format!("{path}/diffstat"),
+                &[
+                    ("fields", "values.lines_added,values.lines_removed"),
+                    ("pagelen", "500"),
+                ],
+            )
+            .ok()
+        })
+        .flatten();
     let (additions, deletions, files) = diffstat(stat.as_ref());
     Ok(Numbered {
         pull,
@@ -152,42 +195,56 @@ pub fn sorted(found: [Vec<Value>; 3], me: &str) -> (Vec<Pull>, Vec<Value>, Vec<P
     (review, mine, others)
 }
 
+pub fn split(open: Vec<Value>, me: &str) -> [Vec<Value>; 3] {
+    let by = |test: &dyn Fn(&Value) -> bool| open.iter().filter(|p| test(p)).cloned().collect();
+    [
+        by(&|p| {
+            p["reviewers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| r["uuid"] == me)
+        }),
+        by(&|p| p["author"]["uuid"] == me),
+        open.clone(),
+    ]
+}
+
 pub fn lists(repo: &Repo) -> Result<Lists, String> {
     let me = uuid(repo)?;
     let path = repo.path("/pullrequests");
-    let mut found: [Vec<Value>; 3] = Default::default();
-    for (i, q) in [
-        format!("reviewers.uuid=\"{me}\" AND state=\"OPEN\""),
-        format!("author.uuid=\"{me}\" AND state=\"OPEN\""),
-        "state=\"OPEN\"".to_string(),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let page = repo.get(
+    let fields = format!("next,{FIELDS}");
+    let page = |q: String| {
+        repo.get(
             &path,
             &[
-                ("q", q),
+                ("q", &q),
                 ("sort", "-updated_on"),
                 ("pagelen", "50"),
-                ("fields", FIELDS),
+                ("fields", &fields),
             ],
-        )?;
-        found[i] = page["values"].as_array().cloned().unwrap_or_default();
-    }
+        )
+    };
+    let values = |page: &Value| page["values"].as_array().cloned().unwrap_or_default();
+    let open = page("state=\"OPEN\"".into())?;
+    let found = if open["next"].is_string() {
+        [
+            values(&page(format!(
+                "reviewers.uuid=\"{me}\" AND state=\"OPEN\""
+            ))?),
+            values(&page(format!("author.uuid=\"{me}\" AND state=\"OPEN\""))?),
+            values(&open),
+        ]
+    } else {
+        split(values(&open), &me)
+    };
     let (mut review, mine, others) = sorted(found, &me);
     for pull in review.iter_mut().filter(|p| p.reviewed_at.is_some()) {
-        pull.head_at = repo
-            .get(
-                &repo.path(&format!("/commit/{}", pull.head)),
-                &[("fields", "date")],
-            )
-            .ok()
-            .and_then(|c| c["date"].as_str().map(str::to_string));
+        pull.head_at = head_at(repo, pull.number, &pull.head);
     }
     let mine = mine
         .iter()
-        .map(|p| pulls::pull_of(p, &statuses(repo, &p["id"]), &me))
+        .map(|p| pulls::pull_of(p, &statuses(repo, p), &me))
         .collect();
     Ok(Lists {
         review,
@@ -506,6 +563,38 @@ mod tests {
         assert_eq!(numbers(&review), [1, 2]);
         assert_eq!(mine.len(), 1);
         assert_eq!(numbers(&others), [4, 5]);
+    }
+
+    #[test]
+    fn splits_the_open_pull_requests_like_the_three_queries() {
+        let pr = |id: u64, author: &str, reviewers: &[&str]| json!({ "id": id, "state": "OPEN", "author": { "uuid": author }, "reviewers": reviewers.iter().map(|u| json!({ "uuid": u })).collect::<Vec<_>>() });
+        let open = vec![
+            pr(5, "{bob}", &["{me}", "{ann}"]),
+            pr(4, "{me}", &["{bob}"]),
+            pr(3, "{ann}", &["{bob}"]),
+            pr(2, "{bob}", &["{me}"]),
+            pr(1, "{me}", &[]),
+        ];
+        let [review, mine, all] = split(open.clone(), "{me}");
+        assert_eq!(all, open);
+        assert_eq!(review, [open[0].clone(), open[3].clone()]);
+        assert_eq!(mine, [open[1].clone(), open[4].clone()]);
+        let numbers = |list: &[Pull]| list.iter().map(|p| p.number).collect::<Vec<_>>();
+        let (review, mine, others) = sorted([review, mine, all], "{me}");
+        assert_eq!(numbers(&review), [5, 2]);
+        assert_eq!(mine.len(), 2);
+        assert_eq!(numbers(&others), [3]);
+    }
+
+    #[test]
+    fn keeps_only_settled_checks() {
+        assert!(settled(&json!({ "values": [{ "state": "SUCCESSFUL" }] })));
+        assert!(!settled(
+            &json!({ "values": [{ "state": "SUCCESSFUL" }, { "state": "INPROGRESS" }] })
+        ));
+        assert!(!settled(&json!({ "values": [{ "state": "FAILED" }] })));
+        assert!(!settled(&json!({ "values": [] })));
+        assert!(!settled(&Value::Null));
     }
 
     #[test]

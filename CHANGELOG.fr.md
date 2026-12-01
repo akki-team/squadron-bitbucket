@@ -1,5 +1,11 @@
 # Journal des modifications
 
+## 0.3.2 · 2026-12-01
+
+- Les listes de pull requests envoient bien moins de requêtes à Bitbucket, et plusieurs projets restent sous sa limite horaire
+- Les dates de commit et les checks réussis déjà lus ne sont plus redemandés tant que la pull request ne reçoit pas de nouveau commit
+- Suivre une pull request qu’un agent attend ne lit plus son nombre de lignes modifiées
+
 ## 0.3.1 · 2026-11-30
 
 - Fusionner reste possible sur toute pull request ouverte qui n’est pas un brouillon : Bitbucket seul décide si les approbations, les builds ou les règles de branche la bloquent

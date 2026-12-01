@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 · 2026-12-01
+
+- Pull request lists send far fewer requests to Bitbucket, so several projects stay under its hourly limit
+- Commit dates and passing checks already read are not asked again until the pull request gets a new commit
+- Following a pull request an agent waits on no longer reads its line counts
+
 ## 0.3.1 · 2026-11-30
 
 - Merge stays available on any open pull request that is not a draft: Bitbucket alone decides whether approvals, builds or branch rules block it
