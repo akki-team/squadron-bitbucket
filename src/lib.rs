@@ -79,6 +79,22 @@ fn checked(status: u16, body: &str) -> Result<String, String> {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(default)]
+struct NumberedArgs {
+    number: u64,
+    stats: bool,
+}
+
+impl Default for NumberedArgs {
+    fn default() -> Self {
+        Self {
+            number: 0,
+            stats: true,
+        }
+    }
+}
+
 impl Extension for Bitbucket {
     fn check_account(account: Account) -> Result<String, String> {
         let me = api::get(&account.id, "/user", &[("fields", "display_name")])?;
@@ -90,8 +106,8 @@ impl Extension for Bitbucket {
             "pull" => on_repo(&input, |repo, args: &BranchArgs| {
                 reads::pull(repo, &args.branch)
             }),
-            "numbered" => on_repo(&input, |repo, args: &NumberArgs| {
-                reads::numbered(repo, args.number)
+            "numbered" => on_repo(&input, |repo, args: &NumberedArgs| {
+                reads::numbered(repo, args.number, args.stats)
             }),
             "lists" => on_repo(&input, |repo, _: &NoArgs| reads::lists(repo)),
             "remarks" => on_repo(&input, |repo, args: &NumberArgs| {
@@ -134,6 +150,16 @@ mod tests {
 
     fn repo(found: &regex::Captures) -> String {
         format!("{}/{}", &found["owner"], &found["name"])
+    }
+
+    #[test]
+    fn reads_the_diffstat_unless_told_not_to() {
+        let args = |input: &str| forge::input::<NumberedArgs>(input).unwrap().args;
+        let full = args(r#"{"repo":"a/b","args":{"number":3}}"#);
+        assert_eq!((full.number, full.stats), (3, true));
+        assert!(!args(r#"{"repo":"a/b","args":{"number":3,"stats":false}}"#).stats);
+        assert!(args(r#"{"repo":"a/b","args":{"number":3,"stats":true}}"#).stats);
+        assert!(args(r#"{"repo":"a/b"}"#).stats);
     }
 
     #[test]
