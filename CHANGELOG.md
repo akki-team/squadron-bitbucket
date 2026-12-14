@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 · 2026-12-14
+
+- A pull request waiting in a Bitbucket merge queue shows as merging itself: the agent waiting on it runs in the background instead of waiting for you
+
 ## 0.3.2 · 2026-12-01
 
 - Pull request lists send far fewer requests to Bitbucket, so several projects stay under its hourly limit
