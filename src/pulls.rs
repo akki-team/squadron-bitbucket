@@ -1,7 +1,7 @@
 use serde_json::Value;
 use squadron_extension_api::forge::{Pull, Reviewer};
 
-pub const FIELDS: &str = "values.id,values.title,values.description,values.state,values.draft,values.comment_count,values.links.html.href,values.source.branch.name,values.source.commit.hash,values.destination.branch.name,values.destination.branch.merge_strategies,values.close_source_branch,values.author.uuid,values.author.display_name,values.author.links.avatar.href,values.updated_on,values.participants.approved,values.participants.state,values.participants.role,values.participants.participated_on,values.participants.user.uuid,values.participants.user.display_name,values.participants.user.links.avatar.href,values.reviewers.uuid,values.reviewers.display_name,values.reviewers.links.avatar.href";
+pub const FIELDS: &str = "values.id,values.title,values.description,values.state,values.draft,values.comment_count,values.links.html.href,values.source.branch.name,values.source.commit.hash,values.destination.branch.name,values.destination.branch.merge_strategies,values.close_source_branch,values.author.uuid,values.author.display_name,values.author.links.avatar.href,values.updated_on,values.participants.approved,values.participants.state,values.participants.role,values.participants.participated_on,values.participants.user.uuid,values.participants.user.display_name,values.participants.user.links.avatar.href,values.reviewers.uuid,values.reviewers.display_name,values.reviewers.links.avatar.href,values.queued";
 
 pub fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
@@ -132,6 +132,7 @@ pub fn pull_of(found: &Value, statuses: &Value, me: &str) -> Pull {
         delete_branch: found["close_source_branch"].as_bool(),
         delete_branch_settable: true,
         branch_protected: false,
+        auto_merge: found["queued"] == true,
     }
 }
 
@@ -203,6 +204,7 @@ mod tests {
                 delete_branch: Some(true),
                 delete_branch_settable: true,
                 branch_protected: false,
+                auto_merge: false,
             }
         );
         assert_eq!(pull_of(&found, &Value::Null, "{b}").checks, None);
@@ -244,6 +246,11 @@ mod tests {
         merged["state"] = json!("MERGED");
         let merged = pull_of(&merged, &passed, "");
         assert_eq!((merged.state.as_str(), merged.mergeable), ("merged", false));
+        let mut queued = found.clone();
+        queued["queued"] = json!(true);
+        assert!(pull_of(&queued, &Value::Null, "").auto_merge);
+        queued["queued"] = json!(false);
+        assert!(!pull_of(&queued, &Value::Null, "").auto_merge);
     }
 
     #[test]

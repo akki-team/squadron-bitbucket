@@ -1,5 +1,9 @@
 # Journal des modifications
 
+## 0.4.0 · 2026-12-14
+
+- Une pull request en attente dans une file de fusion Bitbucket apparaît comme se fusionnant d’elle-même : l’agent qui l’attend passe en tâche de fond au lieu de vous attendre
+
 ## 0.3.2 · 2026-12-01
 
 - Les listes de pull requests envoient bien moins de requêtes à Bitbucket, et plusieurs projets restent sous sa limite horaire
